@@ -1,0 +1,76 @@
+<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Post to TikTok</title><link rel="stylesheet" href="../style.css">
+<style>
+label{display:block;margin:.5rem 0}.row{margin:1.2rem 0}.dim{opacity:.5}
+#who{display:flex;align-items:center;gap:.7rem}#who img{width:48px;height:48px;border-radius:50%}
+video{max-width:240px;width:100%;display:block;margin:.5rem 0}textarea,select{width:100%;font:inherit;box-sizing:border-box}
+.note{font-size:.9em}.hide{display:none}
+</style></head><body><main>
+<h1>Post to TikTok</h1>
+<p id="err" class="note"></p>
+<div id="login" class="row"><button id="loginBtn">Log in with TikTok</button></div>
+<div id="app" class="hide">
+<div id="who" class="row"><img id="av" alt=""><span>Posting to <b id="nick"></b> (@<span id="user"></span>)</span></div>
+<div class="row"><label for="vid">Video</label><select id="vid"></select><video id="pv" controls playsinline></video></div>
+<div class="row"><label for="title">Caption</label><textarea id="title" rows="3" maxlength="2200"></textarea></div>
+<div class="row"><label for="priv">Who can view this video</label>
+<select id="priv"><option value="">Select…</option></select><p id="privnote" class="note"></p></div>
+<div class="row">Allow users to:
+<label id="lc"><input type="checkbox" id="c"> Comment</label>
+<label id="ld"><input type="checkbox" id="d"> Duet</label>
+<label id="ls"><input type="checkbox" id="s"> Stitch</label></div>
+<div class="row"><label><input type="checkbox" id="disc"> Disclose commercial content</label>
+<div id="discbox" class="hide">
+<label><input type="checkbox" id="own"> Your brand</label>
+<label><input type="checkbox" id="bc"> Branded content</label>
+<p id="discnote" class="note"></p></div></div>
+<div class="row note" id="decl"></div>
+<div class="row"><label><input type="checkbox" id="consent"> I confirm I want to post this video to the account above.</label>
+<button id="post" disabled>Post</button></div>
+<p id="res"></p>
+</div>
+<script>
+const H='http://127.0.0.1:8765', $=id=>document.getElementById(id);
+const api=(p,o)=>fetch(H+p,o).then(async r=>{const j=await r.json();if(!r.ok)throw new Error(j.error||r.status);return j});
+const LABEL={PUBLIC_TO_EVERYONE:'Everyone',MUTUAL_FOLLOW_FRIENDS:'Friends',FOLLOWER_OF_CREATOR:'Followers',SELF_ONLY:'Only me'};
+$('loginBtn').onclick=()=>api('/login').then(j=>location.href=j.url).catch(e=>$('err').textContent='Studio helper not reachable: '+e.message);
+function refresh(){
+  const on=$('disc').checked; $('discbox').classList.toggle('hide',!on);
+  const bc=on&&$('bc').checked, own=on&&$('own').checked;
+  const so=[...$('priv').options].find(o=>o.value==='SELF_ONLY');
+  if(so){so.disabled=bc; if(bc&&$('priv').value==='SELF_ONLY')$('priv').value='';}
+  $('privnote').textContent=bc?"Branded content visibility can't be set to private":'';
+  $('discnote').textContent=bc?"Your photo/video will be labeled as 'Paid partnership'":own?"Your photo/video will be labeled as 'Promotional content'":on?'Select at least one option.':'';
+  const M='<a href="https://www.tiktok.com/legal/page/global/music-usage-confirmation/en" target="_blank" rel="noopener">Music Usage Confirmation</a>';
+  const B='<a href="https://www.tiktok.com/legal/page/global/bc-policy/en" target="_blank" rel="noopener">Branded Content Policy</a>';
+  $('decl').innerHTML="By posting, you agree to TikTok's "+M+(bc?" and "+B:"")+".";
+  $('post').disabled=!($('vid').value&&$('priv').value&&$('consent').checked&&(!on||own||bc));
+}
+document.querySelectorAll('#app input,#app select,#app textarea').forEach(e=>e.addEventListener('input',refresh));
+$('vid').onchange=()=>{$('pv').src=H+'/video?name='+encodeURIComponent($('vid').value);refresh();};
+async function init(){
+  let ci; try{ci=await api('/creator')}catch(e){return}
+  $('login').classList.add('hide'); $('app').classList.remove('hide');
+  $('av').src=ci.creator_avatar_url; $('nick').textContent=ci.creator_nickname; $('user').textContent=ci.creator_username;
+  for(const o of ci.privacy_level_options){const e=document.createElement('option');e.value=o;e.textContent=LABEL[o]||o;$('priv').appendChild(e);}
+  [['c','lc','comment_disabled'],['d','ld','duet_disabled'],['s','ls','stitch_disabled']].forEach(([i,l,k])=>{
+    if(ci[k]){$(i).checked=false;$(i).disabled=true;$(l).classList.add('dim');}});
+  const vs=await api('/videos'); $('vid').innerHTML='<option value="">Select a video…</option>'+vs.map(v=>`<option></option>`).join('');
+  [...$('vid').options].slice(1).forEach((o,i)=>{o.value=o.textContent=vs[i];});
+  refresh();
+}
+$('post').onclick=async()=>{
+  $('post').disabled=true; const on=$('disc').checked;
+  try{
+    const j=await api('/post',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({
+      name:$('vid').value,title:$('title').value,privacy_level:$('priv').value,
+      disable_comment:!$('c').checked,disable_duet:!$('d').checked,disable_stitch:!$('s').checked,
+      brand_content_toggle:on&&$('bc').checked,brand_organic_toggle:on&&$('own').checked,consent:$('consent').checked})});
+    $('res').textContent='Posted. It may take a few minutes to appear on your profile.';
+    const t=setInterval(async()=>{try{const s=await api('/status?id='+encodeURIComponent(j.publish_id));
+      const st=(s.data||{}).status; if(st){$('res').textContent='Posted. It may take a few minutes to appear on your profile. Status: '+st;
+      if(st==='PUBLISH_COMPLETE'||st==='FAILED')clearInterval(t);}}catch(e){}},5000);
+  }catch(e){$('res').textContent='Could not post: '+e.message;refresh();}
+};
+init();
+</script></main></body></html>
